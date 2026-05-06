@@ -29,6 +29,15 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    key: "review",
+    label: "nav.review",
+    icon: (
+      <svg viewBox="0 0 24 24" role="presentation">
+        <path d="M5 6h14v2H5zm0 5h14v2H5zm0 5h9v2H5z" fill="currentColor" />
+      </svg>
+    ),
+  },
+  {
     key: "contexts",
     label: "nav.contexts",
     icon: (
@@ -132,7 +141,10 @@ export function AppLayout({ title, subtitle, activeKey, onNavigate, children }: 
   return (
     <div className="layout">
       <aside className="layout-sidebar">
-        <div className="layout-brand">{t("app.name")}</div>
+        <div className="layout-brand">
+          <img className="layout-brand-logo" src="/mars-logo.jpeg" alt="Mars logo" />
+          <span className="layout-brand-text">{t("app.name")}</span>
+        </div>
         <div className="layout-helper">{t("nav.helper")}</div>
         <nav className="layout-nav">
           {NAV_ITEMS.map((item) => (

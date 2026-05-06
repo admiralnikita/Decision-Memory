@@ -50,6 +50,42 @@ export type DecisionSlaSummary = {
   workload: Record<string, { total: number; overdue: number }>;
 };
 
+export type ReviewInboxItem = {
+  usage_id: number;
+  record_id: number;
+  decision_title: string;
+  category: string;
+  context_id: number;
+  context_title: string;
+  status: string;
+  owner_id: number | null;
+  owner_name: string | null;
+  due_at: string | null;
+  outcome_review_date: string | null;
+  avg_score: number | null;
+  rated_count: number;
+  priority_code: "OVERDUE" | "DUE_SOON" | "APPLIED_NO_SCORE" | "RISKY_REUSE" | "UNASSIGNED" | "DRAFT";
+  urgency: "HIGH" | "MEDIUM" | "LOW";
+  recommended_action: string;
+  reasons: string[];
+  warning_message: string | null;
+  expected_outcome_metric: string;
+  expected_outcome_target: string;
+};
+
+export type ReviewInboxResponse = {
+  summary: {
+    total: number;
+    high: number;
+    medium: number;
+    low: number;
+    overdue: number;
+    unassigned: number;
+    risky: number;
+  };
+  items: ReviewInboxItem[];
+};
+
 export type DecisionHistoryDetail = {
   record: {
     id: number;
@@ -86,6 +122,11 @@ export type LoginResponse = {
   access?: string;
   refresh?: string;
   key?: string;
+};
+
+export type ShareLinkResponse = {
+  url: string;
+  expires_at: string;
 };
 
 export type DecisionPlaybookStep = {
@@ -178,6 +219,10 @@ export function replicateDecisions(
   });
 }
 
+export function listContextUsages(contextId: number): Promise<ReplicateResponse> {
+  return get<ReplicateResponse>(`/api/events/${contextId}/usages/`);
+}
+
 // Simulation
 export function simulateDecisions(contextId: number): Promise<SimulationResponse> {
   return post<SimulationResponse>(`/api/events/${contextId}/simulate/`);
@@ -216,6 +261,10 @@ export function getDecisionPatterns(): Promise<any[]> {
 
 export function fetchDecisionSlaSummary(teamId: string | number): Promise<DecisionSlaSummary> {
   return get<DecisionSlaSummary>(`/api/teams/${teamId}/decision-sla/summary/`);
+}
+
+export function fetchReviewInbox(teamId: string | number): Promise<ReviewInboxResponse> {
+  return get<ReviewInboxResponse>(`/api/teams/${teamId}/review-inbox/`);
 }
 
 function gradeEvaluationDiscipline(evaluatedCount: number, totalCount: number) {
@@ -358,6 +407,10 @@ export async function fetchDecisionDebtTrend(teamId: string | number, weeks = 8)
   return get(`/api/teams/${teamId}/decision-debt/trend/?weeks=${weeks}`);
 }
 
+export function createShareLink(teamId: string | number, payload?: { ttl_hours?: number }) {
+  return post<ShareLinkResponse>(`/api/teams/${teamId}/share-links/`, payload ?? {});
+}
+
 export function listTeams(): Promise<Array<{ id: number; name: string }>> {
   return get<Array<{ id: number; name: string }>>("/api/teams/");
 }
@@ -413,6 +466,13 @@ export function updateDecisionScore(usageId: number, score: number): Promise<DNA
 export function updateDecisionSla(
   usageId: number,
   payload: { owner?: number | null; due_at?: string | null }
+): Promise<DNAUsage> {
+  return patch<DNAUsage>(`/api/dna_usages/${usageId}/`, payload);
+}
+
+export function updateDecisionUsage(
+  usageId: number,
+  payload: Partial<DNAUsage>
 ): Promise<DNAUsage> {
   return patch<DNAUsage>(`/api/dna_usages/${usageId}/`, payload);
 }

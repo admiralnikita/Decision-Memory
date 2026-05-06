@@ -242,6 +242,23 @@ def capture_dna_from_text(source_event, raw_text):
     raw_text_norm = _normalize_text(raw_text)
     evidence_max_len = DNARecord._meta.get_field("evidence_snippet").max_length or 200
     valid_confidence = dict(DNARecord.CONFIDENCE_CHOICES)
+    existing_titles = {
+        (title or "").lower().strip()
+        for title in DNARecord.objects.filter(source_event=source_event).values_list("title", flat=True)
+        if title
+    }
+    existing_keys = {
+        (
+            category,
+            _normalize_text(title),
+            _normalize_text(core_instruction),
+            _normalize_text(impact_metric),
+        )
+        for category, title, core_instruction, impact_metric in DNARecord.objects.filter(
+            source_event=source_event
+        ).values_list("category", "title", "core_instruction", "impact_metric")
+    }
+    records_to_create = []
     with transaction.atomic():
         for item in records_data:
             if not isinstance(item, dict):
@@ -284,10 +301,7 @@ def capture_dna_from_text(source_event, raw_text):
             if normalized_title in seen_titles:
                 skipped_count += 1
                 continue
-            if DNARecord.objects.filter(
-                source_event=source_event,
-                title__iexact=title,
-            ).exists():
+            if normalized_title in existing_titles:
                 skipped_count += 1
                 continue
             if _is_junk_record(title, core_instruction, impact_metric, evidence_snippet):
@@ -305,16 +319,11 @@ def capture_dna_from_text(source_event, raw_text):
             if dedupe_key in seen_keys:
                 skipped_count += 1
                 continue
-            if DNARecord.objects.filter(
-                source_event=source_event,
-                category=category,
-                title=title,
-                core_instruction=core_instruction,
-            ).exists():
+            if dedupe_key in existing_keys:
                 skipped_count += 1
                 continue
-            created.append(
-                DNARecord.objects.create(
+            records_to_create.append(
+                DNARecord(
                     source_event=source_event,
                     category=category,
                     title=title,
@@ -326,6 +335,10 @@ def capture_dna_from_text(source_event, raw_text):
             )
             seen_keys.add(dedupe_key)
             seen_titles.add(normalized_title)
+            existing_keys.add(dedupe_key)
+            existing_titles.add(normalized_title)
+
+        created = DNARecord.objects.bulk_create(records_to_create)
 
     return created, skipped_count
 

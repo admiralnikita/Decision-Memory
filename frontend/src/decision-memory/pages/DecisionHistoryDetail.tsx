@@ -26,6 +26,13 @@ type Detail = {
     owner_id?: number | null;
     owner_name?: string | null;
     due_at?: string | null;
+    expected_outcome_metric?: string;
+    expected_outcome_target?: string;
+    expected_outcome_confidence?: "LOW" | "MEDIUM" | "HIGH";
+    outcome_review_date?: string | null;
+    outcome_status?: "PENDING" | "SUCCESS" | "PARTIAL" | "FAILED";
+    actual_outcome_summary?: string;
+    lessons_learned?: string;
   }[];
 };
 
@@ -130,6 +137,9 @@ export function DecisionHistoryDetail() {
                 <div className="dm-table-cell">{usage.status}</div>
                 <div className="dm-table-cell">
                   {usage.efficiency_score !== null ? `${usage.efficiency_score}/10` : t("common.na")}
+                  <div className="dm-muted">
+                    {t("history.detail.outcome.status")} {usage.outcome_status || "PENDING"}
+                  </div>
                 </div>
                 <div className="dm-table-cell">
                   <select
@@ -163,8 +173,22 @@ export function DecisionHistoryDetail() {
                     }
                   />
                   {overdue ? <div className="dm-overdue">{t("history.detail.usage.overdue")}</div> : null}
+                  {usage.outcome_review_date ? (
+                    <div className="dm-muted">
+                      {t("history.detail.outcome.review_date")} {usage.outcome_review_date}
+                    </div>
+                  ) : null}
                 </div>
                 <div className="dm-table-cell">
+                  {(usage.expected_outcome_metric || usage.expected_outcome_target) ? (
+                    <div className="dm-muted">
+                      {t("history.detail.outcome.plan")} {usage.expected_outcome_metric || t("common.na")}
+                      {usage.expected_outcome_target ? ` -> ${usage.expected_outcome_target}` : ""}
+                    </div>
+                  ) : null}
+                  {usage.actual_outcome_summary ? (
+                    <div className="dm-muted">{usage.actual_outcome_summary}</div>
+                  ) : null}
                   <button
                     className="dm-secondary-button"
                     type="button"

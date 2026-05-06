@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { listContexts } from "../api/endpoints";
 import { useI18n } from "../i18n";
 
@@ -15,6 +15,7 @@ export function DecisionContexts() {
   const [items, setItems] = useState<ContextItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     let mounted = true;
@@ -39,6 +40,21 @@ export function DecisionContexts() {
     };
   }, [t]);
 
+  const visibleItems = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    if (!normalizedQuery) {
+      return items;
+    }
+    return items.filter((item) => {
+      const status = item.is_completed ? t("contexts.status.completed") : t("contexts.status.planning");
+      const haystack = [item.title, item.description, item.date, status]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalizedQuery);
+    });
+  }, [items, query, t]);
+
   return (
     <div className="dm-card">
       <div className="dm-card-row">
@@ -58,6 +74,15 @@ export function DecisionContexts() {
         </button>
       </div>
 
+      <div className="dm-space-top">
+        <input
+          className="dm-input"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={t("common.search")}
+        />
+      </div>
+
       {loading ? <div className="dm-muted dm-space-top">{t("common.loading")}</div> : null}
       {error ? <div className="dm-error dm-space-top">{error}</div> : null}
 
@@ -68,7 +93,14 @@ export function DecisionContexts() {
         </div>
       ) : null}
 
-      {!loading && !error && items.length > 0 ? (
+      {!loading && !error && items.length > 0 && visibleItems.length === 0 ? (
+        <div className="dm-empty dm-space-top">
+          <div className="dm-card-title">{t("contexts.empty.title")}</div>
+          <div className="dm-muted">{t("common.no_results")}</div>
+        </div>
+      ) : null}
+
+      {!loading && !error && visibleItems.length > 0 ? (
         <div className="dm-table dm-contexts-table dm-space-top">
           <div className="dm-table-header">
             {[t("contexts.table.title"), t("contexts.table.status"), t("contexts.table.date"), "Actions"].map((col) => (
@@ -77,7 +109,7 @@ export function DecisionContexts() {
               </div>
             ))}
           </div>
-          {items.map((item) => {
+          {visibleItems.map((item) => {
             const status = item.is_completed ? t("contexts.status.completed") : t("contexts.status.planning");
             return (
               <div

@@ -3,6 +3,7 @@ import { socialLogin } from "../api/endpoints";
 import { startOAuth } from "./oauth";
 import { translateBackendMessage, useI18n } from "../i18n";
 import { useAuth } from "./useAuth";
+import { storeAuthTokens } from "./session";
 
 type SocialLoginButtonsProps = {
   tokens?: Partial<Record<"github" | "google" | "apple", string>>;
@@ -54,7 +55,7 @@ export function SocialLoginButtons({ tokens, onSuccess, suppressErrors }: Social
       if (!accessToken) {
         throw new Error(t("auth.token.missing"));
       }
-      localStorage.setItem("access_token", accessToken);
+      storeAuthTokens(response);
       onSuccess?.(accessToken);
     } catch (err) {
       const raw = extractErrorMessage((err as Error).message || t("auth.social.failed"));

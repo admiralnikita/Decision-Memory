@@ -37,6 +37,7 @@ from myapp.services.decision_debt import (
 )
 from myapp.services.decision_patterns import detect_decision_patterns
 from myapp.services.decision_quality import calculate_decision_quality
+from myapp.services.review_inbox import build_review_inbox
 from myapp.services.subscription_plans import (
     assert_member_limit,
     assert_plan_feature,
@@ -104,6 +105,12 @@ class TeamSettingsView(APIView):
             raise PermissionDenied("Only team owners can update settings.")
         settings_obj, _ = TeamSettings.objects.get_or_create(team=membership.team)
         incoming = request.data or {}
+        requested_plan = (incoming.get("plan") or "").strip().lower()
+        if requested_plan and requested_plan != settings_obj.plan:
+            if requested_plan != "free":
+                raise PermissionDenied("Paid plan upgrades must go through billing checkout.")
+            settings_obj.plan = "free"
+            settings_obj.save(update_fields=["plan", "updated_at"])
         governance_keys = {
             "governance_enabled",
             "min_evaluated_decisions",
@@ -314,6 +321,22 @@ class TeamDecisionQualityView(APIView):
                 )
         payload = calculate_decision_quality(membership.team, date_from=from_value, date_to=to_value)
         return Response(payload, status=status.HTTP_200_OK)
+
+
+class TeamReviewInboxView(APIView):
+    """
+    GET /api/teams/{team_id}/review-inbox/
+    Prioritized queue of decisions that require follow-up.
+    """
+
+    def get(self, request, team_id):
+        user = request.user
+        if not user or not user.is_authenticated:
+            raise PermissionDenied("Authentication required.")
+        membership = TeamMembership.objects.filter(user=user, team_id=team_id).select_related("team").first()
+        if not membership:
+            raise PermissionDenied("User is not a member of this team.")
+        return Response(build_review_inbox(membership.team), status=status.HTTP_200_OK)
 
 
 class TeamDecisionDebtView(APIView):
@@ -546,8 +569,6 @@ class TeamSubscriptionConfirmView(APIView):
         user = request.user
         if not user or not user.is_authenticated:
             raise PermissionDenied("Authentication required.")
-        if not user.is_staff:
-            raise PermissionDenied("Plan confirmations are handled by admin panel.")
         membership = TeamMembership.objects.filter(user=user, team_id=team_id).select_related("team").first()
         if not membership:
             raise PermissionDenied("User is not a member of this team.")

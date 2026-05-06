@@ -3,11 +3,12 @@ import {
   applyDecisionPlaybook,
   captureDecisions,
   getContext,
+  listContextUsages,
   previewDecisionPlaybook,
   replicateDecisions,
   searchDecisions,
   simulateDecisions,
-  updateDecisionScore
+  updateDecisionUsage
 } from "../api/endpoints";
 import type { DNARecord, DNAUsage, Event } from "../api/types";
 import { SectionHeader } from "../../components/SectionHeader";
@@ -24,6 +25,21 @@ type Explanation = {
   score?: number;
   reasons?: Array<{ code: string; message: string }>;
   risk_flags?: Array<{ code: string; message: string }>;
+};
+
+type OutcomePlanDraft = {
+  expected_outcome_metric: string;
+  expected_outcome_target: string;
+  expected_outcome_confidence: "LOW" | "MEDIUM" | "HIGH";
+  outcome_review_date: string | null;
+  saving?: boolean;
+};
+
+type OutcomeReviewDraft = {
+  efficiency_score: string;
+  outcome_status: "PENDING" | "SUCCESS" | "PARTIAL" | "FAILED";
+  actual_outcome_summary: string;
+  lessons_learned: string;
 };
 
 function parseContextId() {
@@ -113,8 +129,9 @@ export function DecisionContext() {
   const [applyLoading, setApplyLoading] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [appliedUsages, setAppliedUsages] = useState<DNAUsage[]>([]);
-  const [scoreDrafts, setScoreDrafts] = useState<Record<number, number>>({});
   const [scoreSaving, setScoreSaving] = useState<Record<number, boolean>>({});
+  const [outcomePlanDrafts, setOutcomePlanDrafts] = useState<Record<number, OutcomePlanDraft>>({});
+  const [outcomeReviewDrafts, setOutcomeReviewDrafts] = useState<Record<number, OutcomeReviewDraft>>({});
   const [simulateLoading, setSimulateLoading] = useState(false);
   const [simulateError, setSimulateError] = useState<string | null>(null);
   const [simulation, setSimulation] = useState<any>(null);
@@ -124,6 +141,7 @@ export function DecisionContext() {
   const [playbookApplyError, setPlaybookApplyError] = useState<string | null>(null);
   const [playbook, setPlaybook] = useState<any | null>(null);
   const [hideInsightDetails, setHideInsightDetails] = useState(false);
+  const [evaluationScaleMax, setEvaluationScaleMax] = useState(10);
 
   useEffect(() => {
     if (!contextId) {
@@ -177,10 +195,12 @@ export function DecisionContext() {
         if (!mounted) return;
         const governanceOn = !!settings?.governance_enabled;
         const executiveOnly = !!settings?.executive_only_insights;
+        setEvaluationScaleMax(settings?.evaluation_scale_max || 10);
         setHideInsightDetails(governanceOn && executiveOnly && isReadOnly);
       })
       .catch(() => {
         if (!mounted) return;
+        setEvaluationScaleMax(10);
         setHideInsightDetails(false);
       });
     return () => {
@@ -205,6 +225,42 @@ export function DecisionContext() {
     const hasFormat = Boolean(context?.event_format);
     return hasDescription && hasScale && hasFormat;
   }, [context]);
+
+  function syncUsageState(usages: DNAUsage[]) {
+    setAppliedUsages(usages);
+    const nextPlanDrafts: Record<number, OutcomePlanDraft> = {};
+    const nextReviewDrafts: Record<number, OutcomeReviewDraft> = {};
+    usages.forEach((usage) => {
+      nextPlanDrafts[usage.id] = {
+        expected_outcome_metric: usage.expected_outcome_metric || "",
+        expected_outcome_target: usage.expected_outcome_target || "",
+        expected_outcome_confidence: usage.expected_outcome_confidence || "MEDIUM",
+        outcome_review_date: usage.outcome_review_date || null,
+      };
+      nextReviewDrafts[usage.id] = {
+        efficiency_score: usage.efficiency_score ? String(usage.efficiency_score) : "",
+        outcome_status: usage.outcome_status || "PENDING",
+        actual_outcome_summary: usage.actual_outcome_summary || "",
+        lessons_learned: usage.lessons_learned || "",
+      };
+    });
+    setOutcomePlanDrafts(nextPlanDrafts);
+    setOutcomeReviewDrafts(nextReviewDrafts);
+  }
+
+  useEffect(() => {
+    if (!contextId) return;
+    let mounted = true;
+    listContextUsages(contextId)
+      .then((data) => {
+        if (!mounted) return;
+        syncUsageState(data.usages || []);
+      })
+      .catch(() => undefined);
+    return () => {
+      mounted = false;
+    };
+  }, [contextId]);
 
   async function fetchPlaybookPreview(silent = false) {
     if (!contextId) return;
@@ -278,7 +334,7 @@ export function DecisionContext() {
     setApplyError(null);
     try {
       const data = await replicateDecisions(contextId, Array.from(selectedIds));
-      setAppliedUsages(data.usages);
+      syncUsageState(data.usages || []);
     } catch (err) {
       const raw = (err as Error).message || t("context.error.apply");
       setApplyError(translateBackendMessage(raw, t));
@@ -322,7 +378,7 @@ export function DecisionContext() {
       const ids =
         playbook?.steps?.map((step: any) => Number(step.dna_record_id)).filter((id: number) => !!id) ?? [];
       const data = await applyDecisionPlaybook(contextId, ids.length ? ids : undefined);
-      setAppliedUsages(data.usages || []);
+      syncUsageState(data.usages || []);
     } catch (err) {
       const raw = (err as Error).message || t("context.playbook.error.apply");
       setPlaybookApplyError(translateBackendMessage(raw, t));
@@ -336,19 +392,74 @@ export function DecisionContext() {
       setApplyError(t("context.error.guest"));
       return;
     }
-    const score = scoreDrafts[usageId];
-    if (!score || score < 1 || score > 10) return;
+    const draft = outcomeReviewDrafts[usageId];
+    const rawScore = draft?.efficiency_score ?? "";
+    const score = Number(rawScore);
+    if (!Number.isInteger(score) || score < 1 || score > evaluationScaleMax) return;
     setScoreSaving((prev) => ({ ...prev, [usageId]: true }));
     try {
-      const updated = await updateDecisionScore(usageId, score);
+      const updated = await updateDecisionUsage(usageId, {
+        efficiency_score: score,
+        outcome_status: draft?.outcome_status || "PENDING",
+        actual_outcome_summary: draft?.actual_outcome_summary || "",
+        lessons_learned: draft?.lessons_learned || "",
+      });
       setAppliedUsages((prev) =>
         prev.map((item) => (item.id === usageId ? updated : item))
       );
+      setOutcomeReviewDrafts((prev) => ({
+        ...prev,
+        [usageId]: {
+          efficiency_score: updated.efficiency_score ? String(updated.efficiency_score) : "",
+          outcome_status: updated.outcome_status || "PENDING",
+          actual_outcome_summary: updated.actual_outcome_summary || "",
+          lessons_learned: updated.lessons_learned || "",
+        },
+      }));
     } catch (err) {
       const raw = (err as Error).message || t("context.error.save");
       setApplyError(translateBackendMessage(raw, t));
     } finally {
       setScoreSaving((prev) => ({ ...prev, [usageId]: false }));
+    }
+  }
+
+  async function handleSaveOutcomePlan(usageId: number) {
+    if (isGuest) {
+      setApplyError(t("context.error.guest"));
+      return;
+    }
+    const draft = outcomePlanDrafts[usageId];
+    if (!draft) return;
+    setOutcomePlanDrafts((prev) => ({
+      ...prev,
+      [usageId]: { ...draft, saving: true },
+    }));
+    try {
+      const updated = await updateDecisionUsage(usageId, {
+        expected_outcome_metric: draft.expected_outcome_metric,
+        expected_outcome_target: draft.expected_outcome_target,
+        expected_outcome_confidence: draft.expected_outcome_confidence,
+        outcome_review_date: draft.outcome_review_date || null,
+      });
+      setAppliedUsages((prev) => prev.map((item) => (item.id === usageId ? updated : item)));
+      setOutcomePlanDrafts((prev) => ({
+        ...prev,
+        [usageId]: {
+          expected_outcome_metric: updated.expected_outcome_metric || "",
+          expected_outcome_target: updated.expected_outcome_target || "",
+          expected_outcome_confidence: updated.expected_outcome_confidence || "MEDIUM",
+          outcome_review_date: updated.outcome_review_date || null,
+          saving: false,
+        },
+      }));
+    } catch (err) {
+      const raw = (err as Error).message || t("context.outcome.plan.error");
+      setApplyError(translateBackendMessage(raw, t));
+      setOutcomePlanDrafts((prev) => ({
+        ...prev,
+        [usageId]: { ...draft, saving: false },
+      }));
     }
   }
 
@@ -504,6 +615,16 @@ export function DecisionContext() {
                   </label>
                   <div className="dm-muted">{record.category}</div>
                   <div className="dm-muted">{record.impact_metric}</div>
+                  {(typeof record.outcome_success_rate === "number" || record.outcome_reviewed_count) ? (
+                    <div className="dm-muted">
+                      {t("context.outcome.signal").replace(
+                        "{value}",
+                        typeof record.outcome_success_rate === "number"
+                          ? `${record.outcome_success_rate}%`
+                          : t("context.outcome.pending")
+                      ).replace("{count}", String(record.outcome_reviewed_count || 0))}
+                    </div>
+                  ) : null}
                   {recommendedIds.has(record.id) ? (
                     <div className="dm-playbook-recommended-chip">{t("context.playbook.recommended")}</div>
                   ) : null}
@@ -627,6 +748,106 @@ export function DecisionContext() {
                   <div className="dm-card-title">{usage.dna_record_title}</div>
                   <div className="dm-muted">{usage.original_impact}</div>
                   <div className="dm-muted">{usage.adaptation_notes}</div>
+                  <div className="dm-space-top">
+                    <div className="dm-card-title">{t("context.outcome.plan.title")}</div>
+                    <div className="dm-muted">{t("context.outcome.plan.subtitle")}</div>
+                    <div className="dm-grid dm-grid-2 dm-space-top-sm">
+                      <input
+                        className="dm-input"
+                        value={outcomePlanDrafts[usage.id]?.expected_outcome_metric ?? ""}
+                        onChange={(event) =>
+                          setOutcomePlanDrafts((prev) => ({
+                            ...prev,
+                            [usage.id]: {
+                              ...(prev[usage.id] || {
+                                expected_outcome_metric: "",
+                                expected_outcome_target: "",
+                                expected_outcome_confidence: "MEDIUM",
+                                outcome_review_date: null,
+                              }),
+                              expected_outcome_metric: event.target.value,
+                            },
+                          }))
+                        }
+                        placeholder={t("context.outcome.plan.metric")}
+                        disabled={isGuest || isReadOnly || outcomePlanDrafts[usage.id]?.saving}
+                      />
+                      <input
+                        className="dm-input"
+                        value={outcomePlanDrafts[usage.id]?.expected_outcome_target ?? ""}
+                        onChange={(event) =>
+                          setOutcomePlanDrafts((prev) => ({
+                            ...prev,
+                            [usage.id]: {
+                              ...(prev[usage.id] || {
+                                expected_outcome_metric: "",
+                                expected_outcome_target: "",
+                                expected_outcome_confidence: "MEDIUM",
+                                outcome_review_date: null,
+                              }),
+                              expected_outcome_target: event.target.value,
+                            },
+                          }))
+                        }
+                        placeholder={t("context.outcome.plan.target")}
+                        disabled={isGuest || isReadOnly || outcomePlanDrafts[usage.id]?.saving}
+                      />
+                      <select
+                        className="dm-input"
+                        value={outcomePlanDrafts[usage.id]?.expected_outcome_confidence ?? "MEDIUM"}
+                        onChange={(event) =>
+                          setOutcomePlanDrafts((prev) => ({
+                            ...prev,
+                            [usage.id]: {
+                              ...(prev[usage.id] || {
+                                expected_outcome_metric: "",
+                                expected_outcome_target: "",
+                                expected_outcome_confidence: "MEDIUM",
+                                outcome_review_date: null,
+                              }),
+                              expected_outcome_confidence: event.target.value as "LOW" | "MEDIUM" | "HIGH",
+                            },
+                          }))
+                        }
+                        disabled={isGuest || isReadOnly || outcomePlanDrafts[usage.id]?.saving}
+                      >
+                        <option value="LOW">{t("context.outcome.confidence.low")}</option>
+                        <option value="MEDIUM">{t("context.outcome.confidence.medium")}</option>
+                        <option value="HIGH">{t("context.outcome.confidence.high")}</option>
+                      </select>
+                      <input
+                        className="dm-input"
+                        type="date"
+                        value={outcomePlanDrafts[usage.id]?.outcome_review_date ?? ""}
+                        onChange={(event) =>
+                          setOutcomePlanDrafts((prev) => ({
+                            ...prev,
+                            [usage.id]: {
+                              ...(prev[usage.id] || {
+                                expected_outcome_metric: "",
+                                expected_outcome_target: "",
+                                expected_outcome_confidence: "MEDIUM",
+                                outcome_review_date: null,
+                              }),
+                              outcome_review_date: event.target.value || null,
+                            },
+                          }))
+                        }
+                        disabled={isGuest || isReadOnly || outcomePlanDrafts[usage.id]?.saving}
+                      />
+                    </div>
+                    <div className="dm-toolbar dm-space-top-sm">
+                      <button
+                        className="dm-secondary-button"
+                        type="button"
+                        onClick={() => handleSaveOutcomePlan(usage.id)}
+                        disabled={isGuest || isReadOnly || outcomePlanDrafts[usage.id]?.saving}
+                        data-loading={outcomePlanDrafts[usage.id]?.saving ? "true" : "false"}
+                      >
+                        {outcomePlanDrafts[usage.id]?.saving ? t("context.outcome.plan.saving") : t("context.outcome.plan.button")}
+                      </button>
+                    </div>
+                  </div>
                 </Card>
               ))}
             </div>
@@ -741,35 +962,117 @@ export function DecisionContext() {
                 <Card key={`score-${usage.id}`}>
                   <div className="dm-card-title">{usage.dna_record_title}</div>
                   <div className="dm-muted">{usage.adaptation_notes}</div>
-                  <div className="dm-toolbar">
+                  <div className="dm-space-top">
+                    <div className="dm-card-title">{t("context.outcome.review.title")}</div>
+                    <div className="dm-muted">{t("context.outcome.review.subtitle")}</div>
+                  </div>
+                  <div className="dm-grid dm-grid-2 dm-space-top-sm">
                     <input
                       className="dm-input"
                       type="number"
                       min={1}
-                      max={10}
-                      value={scoreDrafts[usage.id] ?? usage.efficiency_score ?? ""}
+                      max={evaluationScaleMax}
+                      value={outcomeReviewDrafts[usage.id]?.efficiency_score ?? ""}
                       onChange={(event) =>
-                        setScoreDrafts((prev) => ({
+                        setOutcomeReviewDrafts((prev) => ({
                           ...prev,
-                          [usage.id]: Number(event.target.value)
+                          [usage.id]: {
+                            ...(prev[usage.id] || {
+                              efficiency_score: "",
+                              outcome_status: "PENDING",
+                              actual_outcome_summary: "",
+                              lessons_learned: "",
+                            }),
+                            efficiency_score: event.target.value,
+                          },
                         }))
                       }
                       placeholder={t("context.evaluate.placeholder")}
                       disabled={isGuest || isReadOnly}
                     />
+                    <select
+                      className="dm-input"
+                      value={outcomeReviewDrafts[usage.id]?.outcome_status ?? "PENDING"}
+                      onChange={(event) =>
+                        setOutcomeReviewDrafts((prev) => ({
+                          ...prev,
+                          [usage.id]: {
+                            ...(prev[usage.id] || {
+                              efficiency_score: "",
+                              outcome_status: "PENDING",
+                              actual_outcome_summary: "",
+                              lessons_learned: "",
+                            }),
+                            outcome_status: event.target.value as "PENDING" | "SUCCESS" | "PARTIAL" | "FAILED",
+                          },
+                        }))
+                      }
+                      disabled={isGuest || isReadOnly || usage.status === "DRAFT"}
+                    >
+                      <option value="PENDING">{t("context.outcome.status.pending")}</option>
+                      <option value="SUCCESS">{t("context.outcome.status.success")}</option>
+                      <option value="PARTIAL">{t("context.outcome.status.partial")}</option>
+                      <option value="FAILED">{t("context.outcome.status.failed")}</option>
+                    </select>
+                  </div>
+                  <div className="dm-grid dm-grid-2 dm-space-top-sm">
+                    <textarea
+                      className="dm-textarea"
+                      value={outcomeReviewDrafts[usage.id]?.actual_outcome_summary ?? ""}
+                      onChange={(event) =>
+                        setOutcomeReviewDrafts((prev) => ({
+                          ...prev,
+                          [usage.id]: {
+                            ...(prev[usage.id] || {
+                              efficiency_score: "",
+                              outcome_status: "PENDING",
+                              actual_outcome_summary: "",
+                              lessons_learned: "",
+                            }),
+                            actual_outcome_summary: event.target.value,
+                          },
+                        }))
+                      }
+                      placeholder={t("context.outcome.review.actual")}
+                      disabled={isGuest || isReadOnly || usage.status === "DRAFT"}
+                    />
+                    <textarea
+                      className="dm-textarea"
+                      value={outcomeReviewDrafts[usage.id]?.lessons_learned ?? ""}
+                      onChange={(event) =>
+                        setOutcomeReviewDrafts((prev) => ({
+                          ...prev,
+                          [usage.id]: {
+                            ...(prev[usage.id] || {
+                              efficiency_score: "",
+                              outcome_status: "PENDING",
+                              actual_outcome_summary: "",
+                              lessons_learned: "",
+                            }),
+                            lessons_learned: event.target.value,
+                          },
+                        }))
+                      }
+                      placeholder={t("context.outcome.review.lessons")}
+                      disabled={isGuest || isReadOnly || usage.status === "DRAFT"}
+                    />
+                  </div>
+                  <div className="dm-toolbar dm-space-top-sm">
                     <button
                       className="dm-primary-button"
                       type="button"
                       onClick={() => handleSaveScore(usage.id)}
-                      disabled={isGuest || isReadOnly || scoreSaving[usage.id]}
+                      disabled={isGuest || isReadOnly || usage.status === "DRAFT" || scoreSaving[usage.id]}
                       data-loading={scoreSaving[usage.id] ? "true" : "false"}
                     >
-                      {scoreSaving[usage.id] ? t("context.evaluate.saving") : t("context.evaluate.button")}
+                      {scoreSaving[usage.id] ? t("context.evaluate.saving") : t("context.outcome.review.button")}
                     </button>
                     {isGuest ? (
                       <span className="dm-muted">{t("context.error.guest")}</span>
                     ) : isReadOnly ? (
                       <span className="dm-muted">{t("context.readonly")}</span>
+                    ) : usage.status === "DRAFT" ? (
+                      <span className="dm-muted">{t("context.outcome.review.draft")}</span>
                     ) : null}
                   </div>
                 </Card>

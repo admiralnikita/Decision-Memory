@@ -4,6 +4,8 @@ import { getOAuthRedirectUri } from "./oauth";
 import "../../decision-memory.css";
 import { translateBackendMessage, useI18n } from "../i18n";
 import { useAuth } from "./useAuth";
+import { navigate } from "../router";
+import { storeAuthTokens } from "./session";
 
 export function AuthCallbackPage() {
   const { t } = useI18n();
@@ -51,9 +53,9 @@ export function AuthCallbackPage() {
         if (!token) {
           throw new Error(t("auth.token.missing"));
         }
-        localStorage.setItem("access_token", token);
+        storeAuthTokens(response);
         setAuthLoading(false);
-        window.location.href = "/decision-memory";
+        navigate("/decision-memory", { replace: true });
       })
       .catch((err) => {
         const raw = (err as Error).message || t("auth.social.failed");

@@ -6,6 +6,7 @@ import { Card } from "../../components/Card";
 import { StatusBadge } from "../../components/StatusBadge";
 import { EmptyState } from "../../components/EmptyState";
 import { translateBackendMessage, useI18n } from "../i18n";
+import { navigate } from "../router";
 
 function formatRelativeTime(
   value: string | null | undefined,
@@ -304,7 +305,7 @@ export function DecisionHistory() {
                       disabled={actionDisabled}
                       onClick={() => {
                         if (actionDisabled) return;
-                        window.location.href = `/decision-memory/history/${item.id}`;
+                        navigate(`/decision-memory/history/${item.id}`);
                       }}
                     >
                       {actionLabel}

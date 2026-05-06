@@ -10,24 +10,24 @@ from myapp.models import AuditLog, Event, TeamMembership
 
 PLAN_CAPABILITIES: Dict[str, Dict[str, Any]] = {
     "free": {
-        "max_teams": 0,
-        "max_members": 0,
-        "max_contexts_per_month": 0,
-        "max_simulations_per_month": 0,
-        "pdf_reports": True,
-        "share_links": True,
-        "governance": True,
-        "sla_automation": True,
+        "max_teams": 1,
+        "max_members": 3,
+        "max_contexts_per_month": 10,
+        "max_simulations_per_month": 10,
+        "pdf_reports": False,
+        "share_links": False,
+        "governance": False,
+        "sla_automation": False,
     },
     "pro": {
-        "max_teams": 0,
-        "max_members": 0,
-        "max_contexts_per_month": 0,
-        "max_simulations_per_month": 0,
+        "max_teams": 3,
+        "max_members": 10,
+        "max_contexts_per_month": 75,
+        "max_simulations_per_month": 40,
         "pdf_reports": True,
         "share_links": True,
         "governance": True,
-        "sla_automation": True,
+        "sla_automation": False,
     },
     "premium": {
         # 0 means unlimited for assert_* helpers below.

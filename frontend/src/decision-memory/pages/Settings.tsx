@@ -3,8 +3,10 @@ import { SectionHeader } from "../../components/SectionHeader";
 import { Card } from "../../components/Card";
 import { useAuth } from "../auth/useAuth";
 import { fetchTeamSettings, updateTeamSettings, type TeamSettings } from "../../api/teamSettings";
+import { createShareLink } from "../api/endpoints";
 import { translateBackendMessage, useI18n } from "../i18n";
 import { useTheme } from "../theme";
+import { navigate } from "../router";
 
 export function Settings() {
   const { user, setUserRole, isReadOnly, logout } = useAuth();
@@ -79,23 +81,7 @@ export function Settings() {
     setShareStatus(null);
     setShareExpiry(null);
     try {
-      const baseUrl =
-        (import.meta as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL ||
-        "http://127.0.0.1:8000";
-      const token = localStorage.getItem("access_token");
-      const response = await fetch(`${baseUrl}/api/teams/${teamId}/share-links/`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ ttl_hours: 168 }),
-      });
-      if (!response.ok) {
-        const message = await response.text();
-        throw new Error(message || t("settings.error.share"));
-      }
-      const payload = await response.json();
+      const payload = await createShareLink(teamId, { ttl_hours: 168 });
       if (payload?.url) {
         await navigator.clipboard.writeText(payload.url);
         setShareStatus(t("settings.share.copied"));
@@ -169,7 +155,7 @@ export function Settings() {
             type="button"
             className="dm-cta-button"
             onClick={() => {
-              window.location.href = "/decision-memory/settings/subscription";
+              navigate("/decision-memory/settings/subscription");
             }}
           >
             {t("settings.subscription.manage")}
@@ -203,7 +189,7 @@ export function Settings() {
             type="button"
             className="dm-cta-button"
             onClick={() => {
-              window.location.href = "/decision-memory/team";
+              navigate("/decision-memory/team");
             }}
           >
             {t("settings.team.manage")}
@@ -537,7 +523,7 @@ export function Settings() {
             className="dm-secondary-button"
             onClick={() => {
               logout();
-              window.location.href = "/decision-memory/login";
+              navigate("/decision-memory/login", { replace: true });
             }}
           >
             {t("settings.account.logout")}

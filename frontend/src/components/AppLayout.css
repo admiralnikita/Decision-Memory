@@ -50,6 +50,25 @@
 }
 
 .layout-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 46px;
+  overflow: hidden;
+}
+
+.layout-brand-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+  flex-shrink: 0;
+}
+
+.layout-brand-text {
   font-size: 16px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -140,6 +159,10 @@
 }
 
 .layout-sidebar:hover .layout-brand {
+  justify-content: flex-start;
+}
+
+.layout-sidebar:hover .layout-brand-text {
   max-width: 180px;
   opacity: 1;
 }
@@ -476,6 +499,9 @@ html[data-theme="light"] .layout-header p {
     opacity: 1;
   }
   .layout-brand {
+    justify-content: flex-start;
+  }
+  .layout-brand-text {
     max-width: 180px;
     opacity: 1;
   }

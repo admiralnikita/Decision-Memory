@@ -4,6 +4,8 @@ import { useAuth } from "./useAuth";
 import { SocialLoginButtons } from "./SocialLoginButtons";
 import "../../decision-memory.css";
 import { translateBackendMessage, useI18n } from "../i18n";
+import { navigate } from "../router";
+import { storeAuthTokens } from "./session";
 
 export function LoginPage() {
   const { enterGuestMode, authLoading } = useAuth();
@@ -41,8 +43,8 @@ export function LoginPage() {
       if (!token) {
         throw new Error(t("auth.token.missing"));
       }
-      localStorage.setItem("access_token", token);
-      window.location.href = "/decision-memory";
+      storeAuthTokens(response);
+      navigate("/decision-memory", { replace: true });
     } catch (err) {
       const raw = extractErrorMessage((err as Error).message || t("auth.login.failed"));
       setError(translateBackendMessage(raw, t));
@@ -124,7 +126,7 @@ export function LoginPage() {
               type="button"
               onClick={() => {
                 enterGuestMode();
-                window.location.href = "/decision-memory";
+                navigate("/decision-memory", { replace: true });
               }}
               disabled={loading}
             >
@@ -134,7 +136,7 @@ export function LoginPage() {
               className="dm-secondary-button dm-guest-button"
               type="button"
               onClick={() => {
-                window.location.href = "/decision-memory/register";
+                navigate("/decision-memory/register");
               }}
               disabled={loading}
             >

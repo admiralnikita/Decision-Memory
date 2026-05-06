@@ -10,12 +10,15 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
-from pathlib import Path
-from datetime import timedelta
 import os
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
                                                                 
 BASE_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = BASE_DIR.parent
+
 
 def _load_env(path):
     if not path.exists():
@@ -28,8 +31,66 @@ def _load_env(path):
         key = key.strip()
         value = value.strip().strip('"').strip("'")
         os.environ.setdefault(key, value)
+for env_path in (
+    REPO_ROOT / ".env",
+    BASE_DIR / ".env",
+    REPO_ROOT / ".env.local",
+    BASE_DIR / ".env.local",
+):
+    _load_env(env_path)
 
-_load_env(BASE_DIR / ".env")
+
+def _split_csv(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _database_config_from_url(database_url: str):
+    parsed = urlparse(database_url)
+    engine_map = {
+        "postgres": "django.db.backends.postgresql",
+        "postgresql": "django.db.backends.postgresql",
+        "pgsql": "django.db.backends.postgresql",
+        "sqlite": "django.db.backends.sqlite3",
+    }
+    engine = engine_map.get(parsed.scheme)
+    if not engine:
+        raise RuntimeError(f"Unsupported DATABASE_URL scheme: {parsed.scheme}")
+    if engine == "django.db.backends.sqlite3":
+        db_name = parsed.path or "/db.sqlite3"
+        return {"ENGINE": engine, "NAME": db_name.replace("///", "/")}
+
+    query = parse_qs(parsed.query)
+    return {
+        "ENGINE": engine,
+        "NAME": parsed.path.lstrip("/"),
+        "USER": parsed.username or "",
+        "PASSWORD": parsed.password or "",
+        "HOST": parsed.hostname or "",
+        "PORT": str(parsed.port or ""),
+        "CONN_MAX_AGE": int(query.get("conn_max_age", ["60"])[0]),
+    }
+
+
+def _default_database_config():
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if database_url:
+        return _database_config_from_url(database_url)
+
+    if os.getenv("DB_NAME"):
+        return {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.getenv("DB_NAME", ""),
+            "USER": os.getenv("DB_USER", ""),
+            "PASSWORD": os.getenv("DB_PASSWORD", ""),
+            "HOST": os.getenv("DB_HOST", "localhost"),
+            "PORT": os.getenv("DB_PORT", "5432"),
+            "CONN_MAX_AGE": int(os.getenv("DB_CONN_MAX_AGE", "60")),
+        }
+
+    return {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
+    }
 
 
                                                               
@@ -45,7 +106,7 @@ if not SECRET_KEY:
     else:
         raise RuntimeError("SECRET_KEY is not set.")
 
-ALLOWED_HOSTS = [host for host in os.getenv("ALLOWED_HOSTS", "").split(",") if host]
+ALLOWED_HOSTS = _split_csv(os.getenv("ALLOWED_HOSTS", ""))
 if not ALLOWED_HOSTS and DEBUG:
     ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 
@@ -110,18 +171,17 @@ WSGI_APPLICATION = 'prototype.wsgi.application'
           
                                                                
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
-}
+DATABASES = {"default": _default_database_config()}
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173")
-CSRF_TRUSTED_ORIGINS = [origin for origin in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if origin]
+APP_BASE_URL = os.getenv("APP_BASE_URL", "http://127.0.0.1:8000")
+CSRF_TRUSTED_ORIGINS = _split_csv(os.getenv("CSRF_TRUSTED_ORIGINS", ""))
 if FRONTEND_BASE_URL and FRONTEND_BASE_URL not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(FRONTEND_BASE_URL)
+CORS_ALLOWED_ORIGINS = _split_csv(os.getenv("CORS_ALLOWED_ORIGINS", ""))
+if FRONTEND_BASE_URL and FRONTEND_BASE_URL not in CORS_ALLOWED_ORIGINS:
+    CORS_ALLOWED_ORIGINS.append(FRONTEND_BASE_URL)
 
 
 
@@ -224,6 +284,12 @@ APPLE_CLIENT_ID = os.getenv("APPLE_CLIENT_ID", "")
 APPLE_TEAM_ID = os.getenv("APPLE_TEAM_ID", "")
 APPLE_KEY_ID = os.getenv("APPLE_KEY_ID", "")
 APPLE_PRIVATE_KEY = os.getenv("APPLE_PRIVATE_KEY", "")
+APPLE_CLIENT_SECRET = os.getenv("APPLE_CLIENT_SECRET", "")
+
+BILLING_PROVIDER = os.getenv("BILLING_PROVIDER", "internal").strip().lower() or "internal"
+APIPAY_BASE_URL = os.getenv("APIPAY_BASE_URL", "").strip()
+APIPAY_API_KEY = os.getenv("APIPAY_API_KEY", "").strip()
+APIPAY_WEBHOOK_SECRET = os.getenv("APIPAY_WEBHOOK_SECRET", "").strip()
 
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
@@ -235,8 +301,8 @@ DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL") or EMAIL_HOST_USER or "nore
 
 if not EMAIL_HOST_USER or not EMAIL_HOST_PASSWORD:
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
-ACCOUNT_EMAIL_CONFIRMATION_URL = "http://localhost:8000/api/auth/registration/account-confirm-email/{key}/"
-ACCOUNT_DEFAULT_HTTP_PROTOCOL = "http"
+ACCOUNT_EMAIL_CONFIRMATION_URL = f"{APP_BASE_URL.rstrip('/')}/api/auth/registration/account-confirm-email/{{key}}/"
+ACCOUNT_DEFAULT_HTTP_PROTOCOL = "https" if APP_BASE_URL.startswith("https://") else "http"
 ACCOUNT_ADAPTER = "myapp.adapters.AccountAdapter"
 
 if not DEBUG:

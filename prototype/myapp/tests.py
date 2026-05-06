@@ -898,6 +898,67 @@ class DecisionLifecycleTests(APITestCase):
         self.assertEqual(usage.status, "EVALUATED")
         self.assertEqual(usage.efficiency_score, 9)
 
+    @patch("myapp.services.gemini.generate_content", return_value="Adapted note.")
+    def test_patch_outcome_plan_and_review_fields(self, _mock):
+        self._create_draft()
+        self.client.post(
+            f"/api/events/{self.target_event.id}/replicate/",
+            {"dna_record_ids": [self.record.id]},
+            format="json",
+        )
+        usage = DNAUsage.objects.get(
+            target_event=self.target_event,
+            dna_record=self.record,
+        )
+        plan_response = self.client.patch(
+            f"/api/dna_usages/{usage.id}/",
+            {
+                "expected_outcome_metric": "Activation rate",
+                "expected_outcome_target": "Increase by 8%",
+                "expected_outcome_confidence": "HIGH",
+                "outcome_review_date": "2024-06-15",
+            },
+            format="json",
+        )
+        self.assertEqual(plan_response.status_code, 200)
+        review_response = self.client.patch(
+            f"/api/dna_usages/{usage.id}/",
+            {
+                "efficiency_score": 8,
+                "outcome_status": "SUCCESS",
+                "actual_outcome_summary": "Activation increased by 9.4%.",
+                "lessons_learned": "Staged rollout reduced support load.",
+            },
+            format="json",
+        )
+        self.assertEqual(review_response.status_code, 200)
+        usage.refresh_from_db()
+        self.assertEqual(usage.expected_outcome_metric, "Activation rate")
+        self.assertEqual(usage.expected_outcome_target, "Increase by 8%")
+        self.assertEqual(usage.expected_outcome_confidence, "HIGH")
+        self.assertEqual(usage.outcome_status, "SUCCESS")
+        self.assertEqual(usage.actual_outcome_summary, "Activation increased by 9.4%.")
+        self.assertEqual(usage.lessons_learned, "Staged rollout reduced support load.")
+
+    def test_context_usages_endpoint_returns_outcome_fields(self):
+        usage = DNAUsage.objects.create(
+            target_event=self.target_event,
+            dna_record=self.record,
+            status="APPLIED",
+            expected_outcome_metric="Retention",
+            expected_outcome_target="Reduce churn by 5%",
+            expected_outcome_confidence="MEDIUM",
+            outcome_review_date=datetime.date(2024, 6, 20),
+        )
+        response = self.client.get(
+            f"/api/events/{self.target_event.id}/usages/",
+            HTTP_X_TEAM_ID=str(self.team.id),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["usages"][0]["id"], usage.id)
+        self.assertEqual(response.data["usages"][0]["expected_outcome_metric"], "Retention")
+        self.assertEqual(response.data["usages"][0]["outcome_review_date"], "2024-06-20")
+
     @patch("myapp.services.gemini.generate_content", return_value="New adaptation.")
     def test_replicate_on_evaluated_does_not_downgrade(self, _mock):
         self._create_draft()
@@ -1980,7 +2041,6 @@ class TeamSettingsTests(APITestCase):
         response = self.client.patch(
             f"/api/teams/{self.team.id}/settings/",
             {
-                "plan": "pro",
                 "default_report_days": 90,
                 "evaluation_scale_max": 5,
                 "min_evaluation_coverage": "0.80",
@@ -1989,11 +2049,20 @@ class TeamSettingsTests(APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["plan"], "pro")
+        self.assertEqual(response.data["plan"], "free")
         self.assertEqual(response.data["default_report_days"], 90)
         self.assertEqual(response.data["evaluation_scale_max"], 5)
         self.assertEqual(response.data["min_evaluation_coverage"], "0.80")
         self.assertEqual(response.data["share_link_ttl_hours"], 24)
+
+    def test_paid_plan_upgrade_rejected_in_settings_patch(self):
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.patch(
+            f"/api/teams/{self.team.id}/settings/",
+            {"plan": "pro"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403)
 
     def test_member_cannot_patch(self):
         self.client.force_authenticate(user=self.member)
@@ -2153,7 +2222,7 @@ class TeamBillingTests(APITestCase):
         self.assertEqual(first.status, "CONFIRMED")
         self.assertEqual(second.status, "CONFIRMED")
 
-    def test_non_staff_cannot_confirm_via_endpoint(self):
+    def test_owner_can_confirm_via_endpoint(self):
         self.client.force_authenticate(user=self.owner)
         checkout = self.client.post(
             f"/api/teams/{self.team.id}/billing/checkout/",
@@ -2166,7 +2235,8 @@ class TeamBillingTests(APITestCase):
             {"checkout_token": token},
             format="json",
         )
-        self.assertEqual(confirm.status_code, 403)
+        self.assertEqual(confirm.status_code, 200)
+        self.assertEqual(confirm.data["plan"], "pro")
 
     def test_checkout_uses_internal_provider(self):
         self.client.force_authenticate(user=self.owner)
@@ -2178,3 +2248,125 @@ class TeamBillingTests(APITestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["provider"], "internal")
         self.assertEqual(response.data.get("provider_payload"), {})
+
+
+class ReviewInboxTests(APITestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(username="reviewowner", password="pass1234")
+        self.member = User.objects.create_user(username="reviewmember", password="pass1234")
+        self.team = Team.objects.create(name="Review Team")
+        TeamMembership.objects.create(user=self.owner, team=self.team, role="OWNER")
+        TeamMembership.objects.create(user=self.member, team=self.team, role="MEMBER")
+        self.source_event = Event.objects.create(
+            title="Source Context",
+            description="Source",
+            event_format="ONLINE",
+            attendees_count=100,
+            date=datetime.date.today() - datetime.timedelta(days=30),
+            is_completed=True,
+            team=self.team,
+        )
+        self.target_event = Event.objects.create(
+            title="Target Context",
+            description="Target",
+            event_format="ONLINE",
+            attendees_count=120,
+            date=datetime.date.today(),
+            is_completed=False,
+            team=self.team,
+        )
+
+    def _record(self, title, score=None):
+        record = DNARecord.objects.create(
+            source_event=self.source_event,
+            category="RISKS",
+            title=title,
+            core_instruction="Use clear steps for the decision to avoid repeated mistakes.",
+            impact_metric="Reported impact",
+            confidence="MEDIUM",
+            evidence_snippet="Reported impact",
+        )
+        if score is not None:
+            past_target = Event.objects.create(
+                title=f"Past {title}",
+                description="Past target",
+                event_format="ONLINE",
+                attendees_count=110,
+                date=datetime.date.today() - datetime.timedelta(days=7),
+                is_completed=True,
+                team=self.team,
+            )
+            DNAUsage.objects.create(
+                target_event=past_target,
+                dna_record=record,
+                status="EVALUATED",
+                efficiency_score=score,
+            )
+        return record
+
+    def test_review_inbox_prioritizes_overdue_and_risky_items(self):
+        overdue_record = self._record("Overdue record", score=8)
+        risky_record = self._record("Risky record", score=3)
+        draft_record = self._record("Draft record", score=7)
+        DNAUsage.objects.create(
+            target_event=self.target_event,
+            dna_record=overdue_record,
+            owner=self.owner,
+            due_at=datetime.date.today() - datetime.timedelta(days=2),
+            status="APPLIED",
+        )
+        DNAUsage.objects.create(
+            target_event=self.target_event,
+            dna_record=risky_record,
+            owner=self.owner,
+            status="DRAFT",
+        )
+        DNAUsage.objects.create(
+            target_event=self.target_event,
+            dna_record=draft_record,
+            status="DRAFT",
+        )
+
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.get(
+            f"/api/teams/{self.team.id}/review-inbox/",
+            HTTP_X_TEAM_ID=str(self.team.id),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["summary"]["total"], 3)
+        self.assertEqual(response.data["items"][0]["priority_code"], "OVERDUE")
+        self.assertEqual(response.data["items"][1]["priority_code"], "RISKY_REUSE")
+        self.assertEqual(response.data["items"][2]["priority_code"], "UNASSIGNED")
+
+    def test_review_inbox_uses_outcome_review_date(self):
+        record = self._record("Outcome review record", score=7)
+        DNAUsage.objects.create(
+            target_event=self.target_event,
+            dna_record=record,
+            owner=self.owner,
+            due_at=datetime.date.today() + datetime.timedelta(days=14),
+            outcome_review_date=datetime.date.today() - datetime.timedelta(days=1),
+            expected_outcome_metric="Retention",
+            expected_outcome_target="Reduce churn by 3%",
+            status="APPLIED",
+        )
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.get(
+            f"/api/teams/{self.team.id}/review-inbox/",
+            HTTP_X_TEAM_ID=str(self.team.id),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["items"][0]["priority_code"], "OVERDUE")
+        self.assertEqual(response.data["items"][0]["outcome_review_date"], (datetime.date.today() - datetime.timedelta(days=1)).isoformat())
+        self.assertEqual(response.data["items"][0]["expected_outcome_metric"], "Retention")
+
+    def test_review_inbox_requires_team_membership(self):
+        outsider = get_user_model().objects.create_user(username="outsider", password="pass1234")
+        self.client.force_authenticate(user=outsider)
+        response = self.client.get(
+            f"/api/teams/{self.team.id}/review-inbox/",
+            HTTP_X_TEAM_ID=str(self.team.id),
+        )
+        self.assertEqual(response.status_code, 403)

@@ -182,8 +182,22 @@ class DNASearchView(generics.ListAPIView):
                 queryset = queryset.filter(query_filter)
 
         queryset = queryset.annotate(
-            avg_score=Avg("usages__efficiency_score"),
-            rated_count=Count("usages__efficiency_score"),
+            avg_score=Avg("usages__efficiency_score", filter=Q(usages__target_event__team=team)),
+            rated_count=Count("usages__efficiency_score", filter=Q(usages__target_event__team=team)),
+            outcome_reviewed_count=Count(
+                "usages",
+                filter=Q(
+                    usages__target_event__team=team,
+                    usages__outcome_status__in=["SUCCESS", "PARTIAL", "FAILED"],
+                ),
+            ),
+            outcome_success_count=Count(
+                "usages",
+                filter=Q(
+                    usages__target_event__team=team,
+                    usages__outcome_status="SUCCESS",
+                ),
+            ),
         ).order_by(
             F("avg_score").desc(nulls_last=True),
             F("rated_count").desc(),
@@ -216,6 +230,8 @@ class DNASearchView(generics.ListAPIView):
                 avg_score=avg_score,
                 rated_count=rated_count,
             )
+            outcome_reviewed_count = int(getattr(record, "outcome_reviewed_count", 0) or 0)
+            outcome_success_count = int(getattr(record, "outcome_success_count", 0) or 0)
             scale_delta = abs(
                 (target_event.attendees_count or 0) - (record.source_event.attendees_count or 0)
             )
@@ -230,6 +246,12 @@ class DNASearchView(generics.ListAPIView):
                     ),
                     "score": explanation["score"],
                     "scale_delta": scale_delta,
+                    "outcome_reviewed_count": outcome_reviewed_count,
+                    "outcome_success_rate": (
+                        round((outcome_success_count / outcome_reviewed_count) * 100, 1)
+                        if outcome_reviewed_count
+                        else None
+                    ),
                     "is_fallback": (record.title or "").startswith("[FALLBACK]"),
                 }
             )
@@ -260,6 +282,8 @@ class DNASearchView(generics.ListAPIView):
             item["explanation"] = entry["explanation"]
             item["is_risky"] = is_risky
             item["warning_message"] = warning_message
+            item["outcome_reviewed_count"] = entry["outcome_reviewed_count"]
+            item["outcome_success_rate"] = entry["outcome_success_rate"]
 
         return Response({"results": serialized})
 
@@ -288,6 +312,18 @@ class DNADecisionHistoryView(APIView):
                 latest_status=Subquery(latest_usage_qs.values("status")[:1]),
                 latest_initiated_at=Subquery(latest_usage_qs.values("initiated_at")[:1]),
                 latest_initiated_by=Subquery(latest_usage_qs.values("initiated_by_id")[:1]),
+                latest_due_at=Subquery(latest_usage_qs.values("due_at")[:1]),
+                latest_owner_id=Subquery(latest_usage_qs.values("owner_id")[:1]),
+                latest_outcome_review_date=Subquery(latest_usage_qs.values("outcome_review_date")[:1]),
+                latest_outcome_status=Subquery(latest_usage_qs.values("outcome_status")[:1]),
+                outcome_reviewed_count=Count(
+                    "usages",
+                    filter=Q(usages__target_event__team=team, usages__outcome_status__in=["SUCCESS", "PARTIAL", "FAILED"]),
+                ),
+                outcome_success_count=Count(
+                    "usages",
+                    filter=Q(usages__target_event__team=team, usages__outcome_status="SUCCESS"),
+                ),
             )
             .order_by(
                 F("avg_score").desc(nulls_last=True),
@@ -296,7 +332,12 @@ class DNADecisionHistoryView(APIView):
             )
         )
 
-        user_ids = {row.latest_initiated_by for row in queryset if row.latest_initiated_by}
+        user_ids = {
+            user_id
+            for row in queryset
+            for user_id in (row.latest_initiated_by, getattr(row, "latest_owner_id", None))
+            if user_id
+        }
         user_map = {}
         if user_ids:
             for u in get_user_model().objects.filter(id__in=user_ids):
@@ -308,20 +349,10 @@ class DNADecisionHistoryView(APIView):
             avg_score = getattr(record, "avg_score", None)
             is_risky, warning_message = build_risk_warning(avg_score)
             initiated_by_name = user_map.get(record.latest_initiated_by)
-            latest_usage = (
-                DNAUsage.objects.filter(dna_record=record, target_event__team=team)
-                .select_related("owner")
-                .order_by("-initiated_at")
-                .first()
-            )
-            latest_due_at = latest_usage.due_at if latest_usage else None
-            latest_owner_name = None
-            if latest_usage and latest_usage.owner:
-                latest_owner_name = (
-                    latest_usage.owner.get_full_name()
-                    or latest_usage.owner.get_username()
-                    or getattr(latest_usage.owner, "email", None)
-                )
+            latest_due_at = getattr(record, "latest_due_at", None)
+            latest_owner_name = user_map.get(getattr(record, "latest_owner_id", None))
+            outcome_reviewed_count = int(getattr(record, "outcome_reviewed_count", 0) or 0)
+            outcome_success_count = int(getattr(record, "outcome_success_count", 0) or 0)
             sla_status = "NO_DUE"
             if latest_due_at:
                 if latest_due_at < today and record.latest_status != "EVALUATED":
@@ -345,6 +376,14 @@ class DNADecisionHistoryView(APIView):
                     "latest_due_at": latest_due_at,
                     "latest_owner_name": latest_owner_name,
                     "sla_status": sla_status,
+                    "latest_outcome_review_date": getattr(record, "latest_outcome_review_date", None),
+                    "latest_outcome_status": getattr(record, "latest_outcome_status", "PENDING"),
+                    "outcome_reviewed_count": outcome_reviewed_count,
+                    "outcome_success_rate": (
+                        round((outcome_success_count / outcome_reviewed_count) * 100, 1)
+                        if outcome_reviewed_count
+                        else None
+                    ),
                 }
             )
 
@@ -390,6 +429,13 @@ class DNADecisionHistoryDetailView(APIView):
                 "owner_name": usage.owner.get_full_name() or usage.owner.get_username() or getattr(usage.owner, "email", None) if usage.owner else None,
                 "owner_id": usage.owner_id,
                 "due_at": usage.due_at,
+                "expected_outcome_metric": usage.expected_outcome_metric,
+                "expected_outcome_target": usage.expected_outcome_target,
+                "expected_outcome_confidence": usage.expected_outcome_confidence,
+                "outcome_review_date": usage.outcome_review_date,
+                "outcome_status": usage.outcome_status,
+                "actual_outcome_summary": usage.actual_outcome_summary,
+                "lessons_learned": usage.lessons_learned,
             }
             for usage in usages
         ]
@@ -473,6 +519,23 @@ class DNAReplicateView(APIView):
         return Response({"usages": serializer.data}, status=status.HTTP_201_CREATED)
 
 
+class EventDNAUsageListView(APIView):
+    permission_classes = [IsAuthenticated, IsTeamMember]
+
+    def get(self, request, pk):
+        team = _require_team(request)
+        target_event = get_object_or_404(Event, pk=pk)
+        if target_event.team_id != team.id:
+            raise PermissionDenied("Event does not belong to active team.")
+        usages = (
+            DNAUsage.objects.filter(target_event=target_event)
+            .select_related("dna_record", "initiated_by", "owner")
+            .order_by("-initiated_at", "-id")
+        )
+        serializer = DNAUsageSerializer(usages, many=True)
+        return Response({"usages": serializer.data}, status=status.HTTP_200_OK)
+
+
 class DNAUsageUpdateView(generics.UpdateAPIView):
     queryset = DNAUsage.objects.all()
     serializer_class = DNAUsageSerializer
@@ -514,6 +577,11 @@ class DNAUsageUpdateView(generics.UpdateAPIView):
                     {"error": "Cannot evaluate a draft decision. Apply it first."},
                     status=status.HTTP_409_CONFLICT,
                 )
+        if "outcome_status" in request.data and instance.status == "DRAFT":
+            return Response(
+                {"error": "Cannot review outcome for a draft decision. Apply it first."},
+                status=status.HTTP_409_CONFLICT,
+            )
         response = super().partial_update(request, *args, **kwargs)
         if "efficiency_score" in request.data:
             instance.refresh_from_db()
@@ -527,7 +595,11 @@ class DNAUsageUpdateView(generics.UpdateAPIView):
                 action="EVALUATE",
                 object_type="DNAUsage",
                 object_id=instance.id,
-                payload={"efficiency_score": instance.efficiency_score},
+                payload={
+                    "efficiency_score": instance.efficiency_score,
+                    "outcome_status": instance.outcome_status,
+                    "actual_outcome_summary": instance.actual_outcome_summary,
+                },
             )
         return response
 

@@ -17,6 +17,12 @@ export type DNARecord = {
   impact_metric: string;
   source_context?: string;
   explanation?: string;
+  avg_score?: number | null;
+  rated_count?: number;
+  outcome_reviewed_count?: number;
+  outcome_success_rate?: number | null;
+  is_risky?: boolean;
+  warning_message?: string | null;
 };
 
 export type DNAUsage = {
@@ -32,6 +38,13 @@ export type DNAUsage = {
   owner?: number | null;
   owner_name?: string | null;
   due_at?: string | null;
+  expected_outcome_metric?: string;
+  expected_outcome_target?: string;
+  expected_outcome_confidence?: "LOW" | "MEDIUM" | "HIGH";
+  outcome_review_date?: string | null;
+  outcome_status?: "PENDING" | "SUCCESS" | "PARTIAL" | "FAILED";
+  actual_outcome_summary?: string;
+  lessons_learned?: string;
 };
 
 export type SearchResponse = {

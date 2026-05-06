@@ -4,6 +4,7 @@ import { SectionHeader } from "../../components/SectionHeader";
 import { fetchTeamSettings, updateTeamSettings, type TeamSettings } from "../../api/teamSettings";
 import {
   createSubscriptionCheckout,
+  confirmSubscriptionCheckout,
 } from "../api/endpoints";
 import { useI18n } from "../i18n";
 import { useAuth } from "../auth/useAuth";
@@ -15,8 +16,8 @@ const PLAN_LIMITS: Record<
   PlanId,
   { maxMembers: number; maxContexts: number; maxSimulations: number; pdf: boolean; share: boolean; governance: boolean }
 > = {
-  free: { maxMembers: 0, maxContexts: 0, maxSimulations: 0, pdf: true, share: true, governance: true },
-  pro: { maxMembers: 0, maxContexts: 0, maxSimulations: 0, pdf: true, share: true, governance: true },
+  free: { maxMembers: 3, maxContexts: 10, maxSimulations: 10, pdf: false, share: false, governance: false },
+  pro: { maxMembers: 10, maxContexts: 75, maxSimulations: 40, pdf: true, share: true, governance: true },
   premium: { maxMembers: 0, maxContexts: 0, maxSimulations: 0, pdf: true, share: true, governance: true },
 };
 const PLAN_PRICING: Record<PlanId, { price: number; oldPrice?: number }> = {
@@ -119,8 +120,17 @@ export function SubscriptionPlans() {
     setError(null);
     setSuccess(null);
     try {
-      await createSubscriptionCheckout(teamId, { plan });
-      setSuccess(t("subscription.payment.checkout_created"));
+      const checkout = await createSubscriptionCheckout(teamId, { plan });
+      if (checkout.provider === "internal") {
+        await confirmSubscriptionCheckout(teamId, { checkout_token: checkout.checkout_token });
+        const refreshed = await fetchTeamSettings(teamId);
+        if (refreshed) {
+          setSettings(refreshed);
+        }
+        setSuccess(t("subscription.saved"));
+      } else {
+        setSuccess(t("subscription.payment.checkout_created"));
+      }
     } catch (err) {
       setError((err as Error).message || t("subscription.error.save"));
     } finally {

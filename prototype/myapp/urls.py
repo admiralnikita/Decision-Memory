@@ -6,6 +6,7 @@ from .views import (
     DNACaptureView, 
     DNASearchView, 
     DNAReplicateView,
+    EventDNAUsageListView,
     DNAUsageUpdateView,
     DNADecisionView,
     DNADecisionSimulateView,
@@ -17,6 +18,7 @@ from .views import (
     DecisionPatternsView,
     TeamDecisionQualityView,
     TeamDecisionQualityHistoryView,
+    TeamReviewInboxView,
     TeamDecisionQualityReportView,
     TeamDecisionDebtView,
     TeamDecisionDebtTrendView,
@@ -53,6 +55,7 @@ urlpatterns = [
                                                      
                                    
     path('events/<int:pk>/replicate/', DNAReplicateView.as_view(), name='dna-replicate'),
+    path('events/<int:pk>/usages/', EventDNAUsageListView.as_view(), name='event-dna-usages'),
 
                                             
                                 
@@ -67,6 +70,7 @@ urlpatterns = [
     path('decision-patterns/', DecisionPatternsView.as_view(), name='decision-patterns'),
     path('teams/<int:team_id>/decision-quality/', TeamDecisionQualityView.as_view(), name='team-decision-quality'),
     path('teams/<int:team_id>/decision-quality/history/', TeamDecisionQualityHistoryView.as_view(), name='team-decision-quality-history'),
+    path('teams/<int:team_id>/review-inbox/', TeamReviewInboxView.as_view(), name='team-review-inbox'),
     path('teams/<int:team_id>/decision-debt/', TeamDecisionDebtView.as_view(), name='team-decision-debt'),
     path('teams/<int:team_id>/decision-debt/trend/', TeamDecisionDebtTrendView.as_view(), name='team-decision-debt-trend'),
     path('teams/<int:team_id>/decision-sla/summary/', TeamDecisionSlaSummaryView.as_view(), name='team-decision-sla-summary'),

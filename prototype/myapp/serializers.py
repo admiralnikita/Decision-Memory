@@ -166,6 +166,9 @@ class DNAUsageSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'target_event', 'dna_record',
             'adaptation_notes', 'efficiency_score',
+            'expected_outcome_metric', 'expected_outcome_target',
+            'expected_outcome_confidence', 'outcome_review_date',
+            'outcome_status', 'actual_outcome_summary', 'lessons_learned',
             'dna_record_title', 'dna_record_category', 'original_impact',
             'initiated_by_name', 'initiated_at',
             'owner', 'owner_name', 'due_at',
@@ -187,6 +190,29 @@ class DNAUsageSerializer(serializers.ModelSerializer):
                 f"efficiency_score must be between 1 and {max_scale}."
             )
         return value
+
+    def validate(self, attrs):
+        instance = getattr(self, "instance", None)
+        status_value = attrs.get("status") or getattr(instance, "status", None)
+        outcome_status = attrs.get("outcome_status") or getattr(instance, "outcome_status", "PENDING")
+        actual_outcome_summary = attrs.get("actual_outcome_summary")
+        lessons_learned = attrs.get("lessons_learned")
+
+        if status_value == "DRAFT":
+            if outcome_status and outcome_status != "PENDING":
+                raise serializers.ValidationError(
+                    {"outcome_status": "Cannot review outcome for a draft decision. Apply it first."}
+                )
+            if actual_outcome_summary:
+                raise serializers.ValidationError(
+                    {"actual_outcome_summary": "Cannot store actual outcome for a draft decision."}
+                )
+            if lessons_learned:
+                raise serializers.ValidationError(
+                    {"lessons_learned": "Cannot store lessons learned for a draft decision."}
+                )
+        return attrs
+
     def get_initiated_by_name(self, obj):
         user = getattr(obj, "initiated_by", None)
         if not user:

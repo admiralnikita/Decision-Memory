@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Iterable
+from django.conf import settings
 from django.utils import timezone
 
 from myapp.models import TeamMembership
@@ -9,10 +9,7 @@ from myapp.models import TeamMembership
 class CORSMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
-        self.allowed_origins = {
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-        }
+        self.allowed_origins = set(getattr(settings, "CORS_ALLOWED_ORIGINS", []))
 
     def __call__(self, request):
         if request.method == "OPTIONS":
@@ -25,6 +22,7 @@ class CORSMiddleware:
             response["Vary"] = "Origin"
             response["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
             response["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Team-ID"
+            response["Access-Control-Allow-Credentials"] = "true"
         return response
 
     def _preflight_response(self):

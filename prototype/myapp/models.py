@@ -130,6 +130,15 @@ class TeamMembership(models.Model):
     def __str__(self):
         return f"{self.user_id} -> {self.team_id} ({self.role})"
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "team"], name="unique_team_membership"),
+        ]
+        indexes = [
+            models.Index(fields=["team", "role"], name="membership_team_role_idx"),
+            models.Index(fields=["user", "team"], name="membership_user_team_idx"),
+        ]
+
 
 @receiver(post_save, sender=Team)
 def _ensure_team_settings(sender, instance, created, **kwargs):
@@ -205,6 +214,10 @@ class Notification(models.Model):
 
 
 class SubscriptionPurchase(models.Model):
+    PROVIDER_CHOICES = [
+        ("internal", "internal"),
+        ("apipay", "apipay"),
+    ]
     PLAN_CHOICES = [
         ("pro", "pro"),
         ("premium", "premium"),
@@ -231,6 +244,7 @@ class SubscriptionPurchase(models.Model):
     target_plan = models.CharField(max_length=16, choices=PLAN_CHOICES)
     amount_usd = models.PositiveIntegerField()
     currency = models.CharField(max_length=8, default="USD")
+    provider = models.CharField(max_length=32, choices=PROVIDER_CHOICES, default="internal")
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="CREATED")
     checkout_token = models.CharField(max_length=64, unique=True, db_index=True)
     external_payment_id = models.CharField(max_length=128, blank=True, default="")
@@ -276,6 +290,14 @@ class Event(models.Model):
                                                                                
     is_completed = models.BooleanField(default=False)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["team", "date"], name="event_team_date_idx"),
+            models.Index(fields=["team", "event_format"], name="event_team_format_idx"),
+            models.Index(fields=["team", "attendees_count"], name="event_team_scale_idx"),
+            models.Index(fields=["team", "is_completed"], name="event_team_completed_idx"),
+        ]
+
     def __str__(self):
         status = "✅" if self.is_completed else "📅"
         return f"{status} {self.title} ({self.attendees_count} чел.)"
@@ -320,6 +342,12 @@ class DNARecord(models.Model):
         help_text="Короткая цитата из исходного текста",
     )
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["source_event", "category"], name="dna_source_category_idx"),
+            models.Index(fields=["source_event", "title"], name="dna_source_title_idx"),
+        ]
+
     def __str__(self):
         return f"[{self.category}] {self.title}"
 
@@ -332,6 +360,12 @@ class DNAUsage(models.Model):
         ("DRAFT", "Draft"),
         ("APPLIED", "Applied"),
         ("EVALUATED", "Evaluated"),
+    ]
+    OUTCOME_STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("SUCCESS", "Success"),
+        ("PARTIAL", "Partial"),
+        ("FAILED", "Failed"),
     ]
     target_event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='dna_usages')
     dna_record = models.ForeignKey(DNARecord, on_delete=models.CASCADE, related_name='usages')
@@ -360,12 +394,36 @@ class DNAUsage(models.Model):
     
                                                                        
     adaptation_notes = models.TextField(blank=True, help_text="Как адаптировать это решение под текущие условия")
+    expected_outcome_metric = models.CharField(max_length=255, blank=True, default="")
+    expected_outcome_target = models.CharField(max_length=255, blank=True, default="")
+    expected_outcome_confidence = models.CharField(
+        max_length=10,
+        choices=DNARecord.CONFIDENCE_CHOICES,
+        default="MEDIUM",
+        blank=True,
+    )
+    outcome_review_date = models.DateField(null=True, blank=True)
+    outcome_status = models.CharField(
+        max_length=20,
+        choices=OUTCOME_STATUS_CHOICES,
+        default="PENDING",
+        blank=True,
+    )
+    actual_outcome_summary = models.TextField(blank=True, default="")
+    lessons_learned = models.TextField(blank=True, default="")
     
                                                                             
     efficiency_score = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         unique_together = ('target_event', 'dna_record')
+        indexes = [
+            models.Index(fields=["target_event", "status"], name="usage_target_status_idx"),
+            models.Index(fields=["target_event", "due_at"], name="usage_target_due_idx"),
+            models.Index(fields=["dna_record", "initiated_at"], name="usage_record_initiated_idx"),
+            models.Index(fields=["target_event", "outcome_review_date"], name="usage_target_outcome_idx"),
+            models.Index(fields=["dna_record", "outcome_status"], name="usage_record_outcome_idx"),
+        ]
 
     def __str__(self):
         return f"Applying Decision #{self.dna_record.id} to Context #{self.target_event.id}"
@@ -403,6 +461,7 @@ class AuditLog(models.Model):
         ("REPLICATE", "Replicate"),
         ("EVALUATE", "Evaluate"),
         ("SHARE_LINK", "Share Link"),
+        ("BILLING", "Billing"),
     ]
 
     team = models.ForeignKey(

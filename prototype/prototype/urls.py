@@ -17,11 +17,13 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 from myapp.views import AccountConfirmEmailView, AccountInactiveView
+from rest_framework_simplejwt.views import TokenRefreshView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/',include('myapp.urls')),
     path('api/auth/', include('dj_rest_auth.urls')),
+    path('api/auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('api/auth/registration/account-confirm-email/<str:key>/', AccountConfirmEmailView.as_view()),
     path('api/auth/registration/', include('dj_rest_auth.registration.urls')),
     path('api/auth/account-inactive/', AccountInactiveView.as_view(), name='account_inactive'),

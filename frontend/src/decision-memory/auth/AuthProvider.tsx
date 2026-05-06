@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useEffect, useMemo, useState } from "react";
 import { login, socialLogin } from "../api/endpoints";
+import { clearSessionStorage, getAccessToken, storeAuthTokens } from "./session";
 
 type AuthState = {
   isAuthenticated: boolean;
@@ -22,7 +23,6 @@ type AuthState = {
 
 const AuthContext = createContext<AuthState | undefined>(undefined);
 
-const TOKEN_KEY = "access_token";
 const ROLE_KEY = "user_role";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -34,7 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = useState(false);
 
   useEffect(() => {
-    const token = localStorage.getItem(TOKEN_KEY);
+    const token = getAccessToken();
     const role = localStorage.getItem(ROLE_KEY);
     setAuthMode(token ? "authenticated" : "unauthenticated");
     setUserRole(role);
@@ -45,7 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const response = await login(credentials);
     const token = response.access ?? response.key ?? "";
     if (token) {
-      localStorage.setItem(TOKEN_KEY, token);
+      storeAuthTokens(response);
       setAuthMode("authenticated");
     } else {
       throw new Error("Missing access token.");
@@ -60,7 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const response = await socialLogin({ provider, ...payload });
       const token = response.access ?? response.key ?? "";
       if (token) {
-        localStorage.setItem(TOKEN_KEY, token);
+        storeAuthTokens(response);
         setAuthMode("authenticated");
       } else {
         throw new Error("Missing access token.");
@@ -74,7 +74,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const handleLogout = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
+    clearSessionStorage();
     setAuthMode("unauthenticated");
   }, []);
 

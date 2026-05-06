@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { DecisionMemoryApp } from "../DecisionMemoryApp";
 import { AuthProvider } from "./auth/AuthProvider";
 import { LoginPage } from "./auth/LoginPage";
 import { RegisterPage } from "./auth/RegisterPage";
@@ -10,6 +9,7 @@ import { DecisionContextEdit } from "./pages/DecisionContextEdit";
 import { DecisionContexts } from "./pages/DecisionContexts";
 import { DecisionHistory } from "./pages/DecisionHistory";
 import { DecisionHistoryDetail } from "./pages/DecisionHistoryDetail";
+import { ReviewInbox } from "./pages/ReviewInbox";
 import { DecisionPatterns } from "./pages/DecisionPatterns";
 import { Dashboard } from "./pages/Dashboard";
 import { AppLayout } from "../components/AppLayout";
@@ -20,6 +20,7 @@ import { TeamPage } from "./pages/TeamPage";
 import { Notifications } from "./pages/Notifications";
 import { LanguageProvider, useI18n } from "./i18n";
 import { ThemeProvider } from "./theme";
+import { getCurrentPath, navigate as appNavigate } from "./router";
 
 function usePathname() {
   const [pathname, setPathname] = useState(window.location.pathname);
@@ -34,6 +35,10 @@ function usePathname() {
 function DecisionMemoryRootInner() {
   const pathname = usePathname();
   const { t } = useI18n();
+  const [contextLayout, setContextLayout] = useState<{ title: string; subtitle: string }>({
+    title: t("context.title"),
+    subtitle: t("context.layout.subtitle"),
+  });
 
   let content: React.ReactNode = null;
   let layoutTitle = "";
@@ -41,21 +46,26 @@ function DecisionMemoryRootInner() {
   let activeKey = "dashboard";
   const navigate = (key: string) => {
     if (key === "dashboard") {
-      window.location.href = "/decision-memory";
+      navigateTo("/decision-memory");
+    } else if (key === "review") {
+      navigateTo("/decision-memory/review");
     } else if (key === "contexts") {
-      window.location.href = "/decision-memory/contexts";
+      navigateTo("/decision-memory/contexts");
     } else if (key === "history") {
-      window.location.href = "/decision-memory/history";
+      navigateTo("/decision-memory/history");
     } else if (key === "notifications") {
-      window.location.href = "/decision-memory/notifications";
+      navigateTo("/decision-memory/notifications");
     } else if (key === "patterns") {
-      window.location.href = "/decision-memory/patterns";
+      navigateTo("/decision-memory/patterns");
     } else if (key === "team") {
-      window.location.href = "/decision-memory/team";
+      navigateTo("/decision-memory/team");
     } else if (key === "settings") {
-      window.location.href = "/decision-memory/settings";
+      navigateTo("/decision-memory/settings");
     }
   };
+  function navigateTo(to: string) {
+    appNavigate(to);
+  }
   const wrapLayout = (node: React.ReactNode) => (
     <AppLayout title={layoutTitle} subtitle={layoutSubtitle} activeKey={activeKey} onNavigate={navigate}>
       {node}
@@ -74,6 +84,11 @@ function DecisionMemoryRootInner() {
     layoutTitle = t("nav.contexts");
     layoutSubtitle = t("contexts.layout.subtitle");
     content = wrapLayout(<DecisionContexts />);
+  } else if (pathname === "/decision-memory/review") {
+    activeKey = "review";
+    layoutTitle = t("review.title");
+    layoutSubtitle = t("review.layout.subtitle");
+    content = wrapLayout(<ReviewInbox />);
   } else if (pathname === "/decision-memory/context/new") {
     activeKey = "contexts";
     layoutTitle = t("context.create.title");
@@ -86,14 +101,16 @@ function DecisionMemoryRootInner() {
     content = wrapLayout(<DecisionContextEdit />);
   } else if (pathname.startsWith("/decision-memory/context/")) {
     activeKey = "contexts";
-    layoutTitle = t("context.title");
-    layoutSubtitle = t("context.layout.subtitle");
+    layoutTitle = contextLayout.title;
+    layoutSubtitle = contextLayout.subtitle;
     content = wrapLayout(
       <>
         <DecisionContextHeader
           onLoaded={(title, description) => {
-            layoutTitle = title;
-            layoutSubtitle = description || layoutSubtitle;
+            setContextLayout({
+              title,
+              subtitle: description || t("context.layout.subtitle"),
+            });
           }}
         />
         <DecisionContext />
@@ -142,8 +159,12 @@ function DecisionMemoryRootInner() {
   } else {
     activeKey = "dashboard";
     layoutTitle = t("app.name");
-    layoutSubtitle = t("app.subtitle");
-    content = wrapLayout(<DecisionMemoryApp />);
+    layoutSubtitle = getCurrentPath();
+    content = wrapLayout(
+      <section className="dm-section">
+        <h2>Page not found</h2>
+      </section>
+    );
   }
 
   return <AuthProvider>{content}</AuthProvider>;
